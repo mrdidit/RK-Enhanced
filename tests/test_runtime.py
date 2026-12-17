@@ -1851,7 +1851,7 @@ class PluginLoaderRecoveryPackagingContractTests(unittest.TestCase):
                 "prerelease": False,
                 "assets": [{
                     "name": "PluginLoader",
-                    "browser_download_url": "https://invalid/steam-beta-only",
+                    "browser_download_url": "https://valid/steam-beta",
                     "digest": "sha256:v4",
                 }],
             },
@@ -1910,20 +1910,40 @@ class PluginLoaderRecoveryPackagingContractTests(unittest.TestCase):
                 release_filter = filter_match.group(1)
                 self.assertIn("select(.draft == false)", release_filter)
                 self.assertNotIn("prerelease", release_filter)
-                result = subprocess.run(
-                    ["jq", "-c", release_filter],
-                    input=json.dumps(release_fixture),
-                    text=True,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    check=False,
+                self.assertIn(
+                    '[ -s "${STORAGE_ROOT}/.steam/steam/package/beta" ]',
+                    source,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout), {
-                    "version": "v3.2.8-pre1",
-                    "url": "https://valid/pre",
-                    "digest": "sha256:pre",
-                })
+                patterns = dict(re.findall(
+                    r'steam_branch="(\w+)"\n'
+                    r"    decky_tag_pattern='([^']+)'", source))
+                expected_by_branch = {
+                    # Decky 4.x only loads on Steam beta clients.
+                    "beta": {
+                        "version": "v4.0.0",
+                        "url": "https://valid/steam-beta",
+                        "digest": "sha256:v4",
+                    },
+                    "stable": {
+                        "version": "v3.2.8-pre1",
+                        "url": "https://valid/pre",
+                        "digest": "sha256:pre",
+                    },
+                }
+                self.assertEqual(set(patterns), set(expected_by_branch))
+                for branch, expected in expected_by_branch.items():
+                    result = subprocess.run(
+                        ["jq", "-c", "--arg", "tag_pattern",
+                         patterns[branch], release_filter],
+                        input=json.dumps(release_fixture),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(
+                        json.loads(result.stdout), expected, branch)
                 self.assertIn(
                     'curl -fL "${decky_url}" -o '
                     '"${work_dir}/PluginLoader"',

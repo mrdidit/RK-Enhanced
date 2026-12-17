@@ -4,10 +4,9 @@
 
 set -eu
 
-# Decky 4.x supports only the new Steam Beta clients and will not load on
-# Steam stable, so stay on the newest published 3.x release.
 DECKY_REPOSITORY="SteamDeckHomebrew/decky-loader"
 RKE_REPOSITORY="mrdidit/RK-Enhanced"
+STEAM_CEF_DEBUG_PORT=8080
 STORAGE_ROOT="${RKE_STORAGE_ROOT:-/storage}"
 RUN_ROOT="${RKE_RUN_ROOT:-/run}"
 PROC_ROOT="${RKE_PROC_ROOT:-/proc}"
@@ -944,12 +943,24 @@ record_install_event running checking-releases \
 decky_metadata="${work_dir}/decky.json"
 curl -fL "https://api.github.com/repos/${DECKY_REPOSITORY}/releases?per_page=20" \
     -o "${decky_metadata}"
-decky_release_filter='[.[] | select(.draft == false) | select(.tag_name | test("^v?[0-3]\\.")) | . as $release | $release.assets[] | select(.name == "PluginLoader") | {version: $release.tag_name, url: .browser_download_url, digest: (.digest // "")}] | first'
-decky_version="$(jq -r "${decky_release_filter} | .version // empty" \
+# Decky 4.x supports only the new Steam Beta clients (which include the native
+# ARM64 Steam client) and will not load on Steam stable; 3.x is the reverse.
+if [ -s "${STORAGE_ROOT}/.steam/steam/package/beta" ]; then
+    steam_branch="beta"
+    decky_tag_pattern='^v?([4-9]|[1-9][0-9]+)\.'
+else
+    steam_branch="stable"
+    decky_tag_pattern='^v?[0-3]\.'
+fi
+decky_release_filter='[.[] | select(.draft == false) | select(.tag_name | test($tag_pattern)) | . as $release | $release.assets[] | select(.name == "PluginLoader") | {version: $release.tag_name, url: .browser_download_url, digest: (.digest // "")}] | first'
+decky_version="$(jq -r --arg tag_pattern "${decky_tag_pattern}" \
+    "${decky_release_filter} | .version // empty" \
     "${decky_metadata}")"
-decky_url="$(jq -r "${decky_release_filter} | .url // empty" \
+decky_url="$(jq -r --arg tag_pattern "${decky_tag_pattern}" \
+    "${decky_release_filter} | .url // empty" \
     "${decky_metadata}")"
-decky_digest="$(jq -r "${decky_release_filter} | .digest // empty" \
+decky_digest="$(jq -r --arg tag_pattern "${decky_tag_pattern}" \
+    "${decky_release_filter} | .digest // empty" \
     "${decky_metadata}")"
 progress_decky_version="${decky_version}"
 
@@ -958,7 +969,7 @@ if [ -z "${decky_version}" ] || [ -z "${decky_url}" ]; then
     exit 1
 fi
 
-echo "Downloading Decky ${decky_version}..."
+echo "Downloading Decky ${decky_version} for the Steam ${steam_branch} client..."
 record_install_event running downloading "Downloading Decky ${decky_version}."
 curl -fL "${decky_url}" -o "${work_dir}/PluginLoader"
 if [ -n "${decky_digest}" ]; then
@@ -1082,9 +1093,18 @@ if [ -d "${PLUGINS_DIR}/RK-Enhanced" ]; then
     rmdir "${plugin_backup}"
 fi
 
+steam_restart_needed=0
 if systemctl_bounded is-active --quiet steam-bigpicture.scope; then
-    frontend_requirement="require-frontend"
-    echo "Steam frontend is active; Decky frontend readiness will be verified."
+    # Decky injects its frontend through Steam's CEF debugger, which Steam
+    # opens only if .cef-enable-remote-debugging existed when Steam started.
+    if curl -fsS --max-time 3 "http://127.0.0.1:${STEAM_CEF_DEBUG_PORT}/json/version" \
+            >/dev/null 2>&1; then
+        frontend_requirement="require-frontend"
+        echo "Steam frontend is active; Decky frontend readiness will be verified."
+    else
+        steam_restart_needed=1
+        echo "Steam was started before Decky was enabled; Decky frontend will not be tested by this run."
+    fi
 else
     echo "Steam frontend is not active; Decky frontend will not be tested by this run."
 fi
@@ -1233,6 +1253,9 @@ fi
 if [ "${frontend_requirement}" = "require-frontend" ]; then
     echo "Installed Decky ${decky_version} and RK-Enhanced ${rke_version}; backend and frontend verified."
     install_completion="Installed Decky ${decky_version} and RK-Enhanced ${rke_version}; backend and frontend verified."
+elif [ "${steam_restart_needed}" -eq 1 ]; then
+    echo "Installed Decky ${decky_version} and RK-Enhanced ${rke_version}; backend verified. Restart Steam once to load Decky."
+    install_completion="Installed Decky ${decky_version} and RK-Enhanced ${rke_version}; backend verified. Restart Steam once to load Decky."
 else
     echo "Installed Decky ${decky_version} and RK-Enhanced ${rke_version}; backend verified, frontend not tested because Steam is inactive."
     install_completion="Installed Decky ${decky_version} and RK-Enhanced ${rke_version}; backend verified, frontend not tested because Steam is inactive."
