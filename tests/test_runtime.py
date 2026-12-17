@@ -1846,6 +1846,16 @@ class PluginLoaderRecoveryPackagingContractTests(unittest.TestCase):
                 }],
             },
             {
+                "tag_name": "v4.0.0",
+                "draft": False,
+                "prerelease": False,
+                "assets": [{
+                    "name": "PluginLoader",
+                    "browser_download_url": "https://invalid/steam-beta-only",
+                    "digest": "sha256:v4",
+                }],
+            },
+            {
                 "tag_name": "v3.2.9-pre1",
                 "draft": False,
                 "prerelease": True,

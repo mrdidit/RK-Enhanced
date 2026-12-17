@@ -3,6 +3,8 @@
 
 set -eu
 
+# Decky 4.x supports only the new Steam Beta clients and will not load on
+# Steam stable, so stay on the newest published 3.x release.
 DECKY_REPOSITORY="SteamDeckHomebrew/decky-loader"
 RKE_REPOSITORY="mrdidit/RK-Enhanced"
 STORAGE_ROOT="${RKE_STORAGE_ROOT:-/storage}"
@@ -1078,7 +1080,7 @@ record_install_event running checking-releases \
 decky_metadata="${work_dir}/decky.json"
 curl -fL "https://api.github.com/repos/${DECKY_REPOSITORY}/releases?per_page=20" \
     -o "${decky_metadata}"
-decky_release_filter='[.[] | select(.draft == false) | . as $release | $release.assets[] | select(.name == "PluginLoader") | {version: $release.tag_name, url: .browser_download_url, digest: (.digest // "")}] | first'
+decky_release_filter='[.[] | select(.draft == false) | select(.tag_name | test("^v?[0-3]\\.")) | . as $release | $release.assets[] | select(.name == "PluginLoader") | {version: $release.tag_name, url: .browser_download_url, digest: (.digest // "")}] | first'
 decky_version="$(jq -r "${decky_release_filter} | .version // empty" \
     "${decky_metadata}")"
 decky_url="$(jq -r "${decky_release_filter} | .url // empty" \
